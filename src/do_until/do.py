@@ -1,94 +1,113 @@
-"""do-until, a CLI tool to run a command until a specified time."""
+# Copyright (C) 2026 Sheldon McGrandle
+# SPDX-License-Identifier: GPL-2.0-only
+"""Run child commands while displaying a countdown progress bar."""
 
-import datetime
+import datetime as dt
 import selectors
 import shlex
 import subprocess
-import sys
 import time
-from typing import Any
+from typing import IO, TYPE_CHECKING, cast
 
-import click
-from rich.console import Console
+from rich.markup import escape
 from rich.progress import Progress
 
-TZ: datetime.tzinfo | None = datetime.datetime.now().astimezone().tzinfo
-console = Console(highlight=False)
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from .output import Output
+
+TZ: dt.tzinfo | None = dt.datetime.now().astimezone().tzinfo
+
+
+class CommandNotFoundError(Exception):
+    """Raised when the requested command cannot be executed."""
+
+    def __init__(self, pretty_cmd: str) -> None:
+        """Record the display form of the missing command."""
+        super().__init__(pretty_cmd)
+        self.pretty_cmd = pretty_cmd
+
+
+def _now() -> dt.datetime:
+    """Return the current time in the user's local timezone."""
+    return dt.datetime.now(TZ)
 
 
 def run_cmd(
-    cmd: tuple[str, ...],
-    stop_at: datetime.datetime,
+    cmd: Sequence[str],
+    stop_at: dt.datetime,
+    *,
+    output: Output,
 ) -> None:
     """Run a command until a specified time."""
     pretty_cmd = shlex.join(cmd)
-    split_cmd = shlex.split(pretty_cmd)
     try:
-        process = get_process(split_cmd)
-    except FileNotFoundError:
-        click.secho(f'Command not found: "{pretty_cmd}"', fg="red")
-        sys.exit(1)
+        process = get_process(cmd)
+    except FileNotFoundError as exc:
+        raise CommandNotFoundError(pretty_cmd) from exc
 
-    total_time = (stop_at.astimezone(TZ) - datetime.datetime.now(TZ)).total_seconds()
-    with Progress(transient=True, console=console) as progress:
-        update_progress(process, progress, stop_at, total_time, pretty_cmd)
+    with Progress(transient=True, console=output.out) as progress:
+        update_progress(process, progress, stop_at, pretty_cmd, output)
 
 
 def update_progress(
     process: subprocess.Popen[str],
     progress: Progress,
-    stop_at: datetime.datetime,
-    total_time: float,
+    stop_at: dt.datetime,
     pretty_cmd: str,
+    output: Output,
 ) -> None:
     """Update the progress bar until the specified time."""
+    start = _now()
+    total_time = (stop_at - start).total_seconds()
     task = progress.add_task(
-        f"[green]▶ {pretty_cmd}",
+        f"[green]▶ {escape(pretty_cmd)}",
         total=total_time,
     )
-    pp: Any = progress.console.print
 
     selector = selectors.DefaultSelector()
-    # Register process.stdout and process.stderr with the selector
     if process.stdout:
         selector.register(process.stdout, selectors.EVENT_READ)
     if process.stderr:
         selector.register(process.stderr, selectors.EVENT_READ)
 
-    now = datetime.datetime.now(TZ)
+    now = start
     while now < stop_at:
-        if process.poll() is not None:  # Check if the process has already exited
+        if process.poll() is not None:
             progress.stop()
-            click.secho(
-                "Process terminated before timer was reached.",
-                fg="yellow",
+            output.err.print(
+                "[yellow]warning:[/yellow] Process terminated before timer "
+                "was reached.",
             )
             break
 
-        # Check command output
         for key, _ in selector.select(timeout=0.1):
-            line = key.fileobj.readline()
-            print(line.strip())
+            stream = cast("IO[str]", key.fileobj)
+            line = stream.readline()
+            if not line:
+                selector.unregister(stream)
+                continue
+            console = output.err if stream is process.stderr else output.out
+            console.print(escape(line.rstrip("\n")))
 
-        elapsed = (
-            now - (stop_at - datetime.timedelta(seconds=total_time))
-        ).total_seconds()
+        elapsed = (now - start).total_seconds()
         progress.update(task, completed=elapsed)
 
-        time.sleep(0.5)  # Sleep briefly to avoid busy-waiting
-        now = datetime.datetime.now(TZ)
+        time.sleep(0.5)
+        now = _now()
     else:
-        process.terminate()  # Terminate the process if the time is up
+        process.terminate()
         progress.stop()
-        click.secho(
-            "Process terminated as the specified time was reached.",
-            fg="yellow",
+        output.err.print(
+            "[yellow]warning:[/yellow] Process terminated as the specified "
+            "time was reached.",
         )
 
 
-def get_process(split_cmd: list[str]) -> subprocess.Popen[str]:
+def get_process(split_cmd: Sequence[str]) -> subprocess.Popen[str]:
     """Get the process for the given command."""
-    return subprocess.Popen(
+    return subprocess.Popen(  # noqa: S603
         split_cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
