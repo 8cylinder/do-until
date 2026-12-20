@@ -1,4 +1,0 @@
-
-[lint]
-select = ["ALL"]
-ignore = []

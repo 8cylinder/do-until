@@ -1,24 +1,70 @@
 [project]
 name = "do-until"
-version = "0.2.0"
+version = "0.3.0"
 description = "Run a command for a specific time period."
 readme = "README.md"
 authors = [
     { name = "Sheldon McGrandle", email = "developer@8cylinder.com" }
 ]
-requires-python = ">=3.13"
+requires-python = ">=3.14"
+license = "GPL-2.0-only"
+license-files = ["LICENSE"]
 dependencies = [
     "click>=8.1.8",
     "dateparser>=1.2.1",
-    "mypy>=1.15.0",
-    "pip>=25.0.1",
     "rich>=14.0.0",
-    "ruff>=0.11.6",
 ]
 
+[project.urls]
+Homepage = "https://github.com/8cylinder/do-until"
+Repository = "https://github.com/8cylinder/do-until"
+Issues = "https://github.com/8cylinder/do-until/issues"
+
 [project.scripts]
-do-until = "do_until:cli.main"
+do-until = "do_until.cli:main"
+
+[dependency-groups]
+dev = [
+    "myst-parser",
+    "pytest>=8",
+    "pytest-cov>=6",
+    "ruff",
+    "sphinx>=9",
+    "sphinx-click>=6",
+    "ty",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 80
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["ALL"]
+extend-select = ["ANN", "PGH003", "PYI"]
+ignore = ["COM812", "D203", "D213"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["INP001", "PLR0913", "PLR2004", "S101", "S603", "S607"]
+"docs/conf.py" = ["INP001"]
+
+[tool.ty.rules]
+dynamic-function-decorator-return = "error"
+missing-type-argument = "error"
+possibly-unresolved-reference = "warn"
+unsound-return = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config --cov=do_until --cov-branch --cov-report=term-missing"
+
+[tool.coverage.run]
+branch = true
+source = ["do_until"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
